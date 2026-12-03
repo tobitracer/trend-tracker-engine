@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Trend Tracker Engine - 실시간 트렌드 노드 시각화</title>
-    <!-- Vis.js Network CDN -->
     <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -12,27 +11,42 @@
         
         #header {
             display: flex; justify-content: space-between; align-items: center;
-            padding: 15px 30px; background-color: #16213e; border-bottom: 2px solid #0f3460;
+            padding: 12px 25px; background-color: #16213e; border-bottom: 2px solid #0f3460;
+            flex-wrap: wrap; gap: 10px;
         }
-        #header h1 { font-size: 1.5rem; color: #e94560; }
+        #header h1 { font-size: 1.4rem; color: #e94560; }
         
-        .controls { display: flex; gap: 15px; align-items: center; }
-        select, button {
-            padding: 8px 16px; border-radius: 6px; border: none;
-            background-color: #0f3460; color: #fff; font-size: 0.95rem; cursor: pointer;
+        .controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+        .control-group { display: flex; align-items: center; gap: 8px; background: #1a1a2e; padding: 6px 12px; border-radius: 6px; border: 1px solid #0f3460; }
+        .control-group label { font-size: 0.85rem; color: #cbd5e1; }
+        
+        select, button, input[type="text"] {
+            padding: 7px 12px; border-radius: 6px; border: none;
+            background-color: #0f3460; color: #fff; font-size: 0.9rem;
         }
+        select, button { cursor: pointer; }
         select:hover, button:hover { background-color: #e94560; }
+        input[type="text"] { background-color: #0f172a; border: 1px solid #334155; width: 100%; }
+        input[type="range"] { cursor: pointer; accent-color: #e94560; width: 100px; }
 
-        #container { display: flex; height: calc(100vh - 70px); }
+        .btn-active { background-color: #10b981 !important; }
+        .btn-paused { background-color: #f59e0b !important; color: #000; font-weight: bold; }
+
+        #container { display: flex; height: calc(100vh - 66px); }
         #network-canvas { flex: 1; height: 100%; background-color: #0f172a; }
         
         #sidebar {
-            width: 320px; background-color: #16213e; border-left: 2px solid #0f3460;
-            padding: 20px; display: flex; flex-direction: column; gap: 15px;
+            width: 330px; background-color: #16213e; border-left: 2px solid #0f3460;
+            padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
         }
-        .card { background-color: #1a1a2e; padding: 15px; border-radius: 8px; border: 1px solid #0f3460; }
-        .card h3 { color: #e94560; margin-bottom: 10px; font-size: 1.1rem; }
-        .card p { font-size: 0.9rem; line-height: 1.5; color: #cbd5e1; }
+        .card { background-color: #1a1a2e; padding: 14px; border-radius: 8px; border: 1px solid #0f3460; }
+        .card h3 { color: #e94560; margin-bottom: 10px; font-size: 1rem; }
+        .card p { font-size: 0.88rem; line-height: 1.5; color: #cbd5e1; }
+        
+        .search-box { display: flex; gap: 6px; }
+        .search-box button { white-space: nowrap; }
+        #relatedList { margin-top: 8px; padding-left: 16px; font-size: 0.85rem; color: #94a3b8; }
+        #relatedList li { margin-bottom: 4px; }
     </style>
 </head>
 <body>
@@ -40,13 +54,24 @@
     <div id="header">
         <h1>📊 Trend Tracker Engine</h1>
         <div class="controls">
-            <label for="categorySelect">카테고리:</label>
-            <select id="categorySelect">
-                <option value="3" selected>뉴스/경제 (3번)</option>
-                <option value="1">종합/커뮤니티 (1번)</option>
-                <option value="2">IT/기술 (2번)</option>
-                <option value="4">서브컬처/취미 (4번)</option>
-            </select>
+            <div class="control-group">
+                <label for="categorySelect">카테고리:</label>
+                <select id="categorySelect">
+                    <option value="3" selected>뉴스/경제 (3번)</option>
+                    <option value="1">종합/커뮤니티 (1번)</option>
+                    <option value="2">IT/기술 (2번)</option>
+                    <option value="4">서브컬처/취미 (4번)</option>
+                </select>
+            </div>
+
+            <!-- 7주차 추가: 에지 가중치(Threshold) 슬라이더 -->
+            <div class="control-group">
+                <label for="weightSlider">최소 가중치: <b id="weightValue" style="color:#e94560;">1</b></label>
+                <input type="range" id="weightSlider" min="1" max="10" step="1" value="1">
+            </div>
+
+            <!-- 7주차 추가: 물리 엔진 On/Off 토글 -->
+            <button id="physicsToggleBtn" class="btn-active">⚡ 물리 엔진: ON</button>
             <button id="refreshBtn">🔄 데이터 갱신</button>
         </div>
     </div>
@@ -54,15 +79,28 @@
     <div id="container">
         <div id="network-canvas"></div>
         <div id="sidebar">
+            <!-- 7주차 추가: 키워드 실시간 검색 -->
             <div class="card">
-                <h3>📌 선택된 키워드 정보</h3>
-                <p id="nodeInfo">그래프 상의 노드를 클릭하면 해당 키워드의 상세 빈도수와 연관 노드가 표시됩니다.</p>
+                <h3>🔍 키워드 노드 검색</h3>
+                <div class="search-box">
+                    <input type="text" id="searchInput" placeholder="예: 대한항공, 유출...">
+                    <button id="searchBtn">이동</button>
+                </div>
+                <p id="searchMsg" style="margin-top: 6px; font-size: 0.8rem; color: #94a3b8;"></p>
             </div>
+
             <div class="card">
-                <h3>💡 범례 & 정보</h3>
-                <p>• <b>노드 크기:</b> 키워드 언급 빈도수 (Frequency)<br>
-                   • <b>에지 두께:</b> 단어 간 연관 가중치 (Weight)<br>
-                   • <b>물리 엔진:</b> 드래그 및 줌 탐색 가능</p>
+                <h3>📌 선택된 키워드 상세</h3>
+                <div id="nodeInfo" style="font-size: 0.88rem; line-height: 1.5; color: #cbd5e1;">
+                    그래프 상의 노드를 클릭하거나 검색하면 상세 빈도수와 연관 키워드가 표시됩니다.
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>💡 인터랙션 가이드</h3>
+                <p>• <b>최소 가중치 조절:</b> 슬라이더로 핵심 연관선만 필터링<br>
+                   • <b>물리 엔진 토글:</b> 배치 완료 후 고정하여 흔들림 방지<br>
+                   • <b>키워드 검색:</b> 입력 후 엔터 시 해당 노드로 시점 이동</p>
             </div>
         </div>
     </div>
