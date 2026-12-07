@@ -4,6 +4,7 @@ const cors = require('cors');
 const path = require('path');
 const cron = require('node-cron');
 const graphRouter = require('./routes/graph');
+const chatRouter = require('./routes/chat'); // <-- 1. 여기에 추가
 const { runDataPipeline, getPipelineStatus } = require('./pipeline');
 
 const app = express();
@@ -18,6 +19,7 @@ app.use(express.static(path.join(__dirname, '../frontend')));
 
 // API 라우터 등록
 app.use('/api/graph', graphRouter);
+app.use('/api/chat', chatRouter); 
 
 // 8주차 추가: 파이프라인 상태 조회 및 즉시 수집 실행 API
 app.get('/api/pipeline/status', (req, res) => {
