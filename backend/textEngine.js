@@ -29,7 +29,15 @@ async function processRawFeedsToGraph() {
         console.log("[TextEngine] raw_feeds 데이터 기반 키워드 및 연관 관계 분석 시작...");
 
         // raw_feeds 테이블의 전체 데이터 읽기
-        const [feeds] = await pool.query('SELECT category_id, title FROM raw_feeds');
+        const [feeds] = await pool.query(`
+    SELECT feed_id, category_id, title
+    FROM (
+        SELECT feed_id, category_id, title,
+               ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY feed_id DESC) AS rn
+        FROM raw_feeds
+    ) ranked
+    WHERE rn <= 60
+`);
 
         for (const feed of feeds) {
             const categoryId = feed.category_id;

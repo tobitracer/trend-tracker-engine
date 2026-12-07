@@ -2,61 +2,72 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 const pool = require('./db');
 
-// IP 차단 방지용 Random Delay 함수
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// 카테고리별 커뮤니티 갤러리 매핑 (1: 종합/커뮤니티, 4: 서브컬처/취미)
+const TARGET_GALLERIES = [
+    { categoryId: 1, name: '실시간베스트', url: 'https://gall.dcinside.com/board/lists/?id=dcbest' }
+];
 
-// 디시인사이드 실시간 베스트 수집 함수
-async function fetchDcinsideRealtimeBest() {
+const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function scrapeGallery(categoryId, name, url) {
     try {
-        console.log("[Collector] 디시인사이드 실시간 베스트 수집 시작...");
-
-        // 요청 전 1~3초 비동기 Random Delay 적용
-        const randomDelay = Math.floor(Math.random() * 2000) + 1000;
-        await sleep(randomDelay);
-
-        const targetUrl = 'https://gall.dcinside.com/board/lists/?id=dcbest';
-
-        // User-Agent 가상화를 통한 차단 방지
-        const response = await axios.get(targetUrl, {
+        const response = await axios.get(url, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-            }
+            },
+            timeout: 10000
         });
 
         const $ = cheerio.load(response.data);
-        const postList = $('.ub-content.us-post');
         let insertedCount = 0;
 
-        for (let i = 0; i < postList.length && insertedCount < 10; i++) {
-            const element = postList[i];
-            const titleElement = $(element).find('.gall_tit a').first();
-            const title = titleElement.text().trim();
-            const linkHref = titleElement.attr('href');
+        const rows = $('.ub-content.us-post');
+        for (let i = 0; i < rows.length; i++) {
+            const el = rows[i];
 
-            if (title && linkHref) {
-                const fullUrl = linkHref.startsWith('http') ? linkHref : `https://gall.dcinside.com${linkHref}`;
+            // 상단 고정 공지/설문/이슈 글 제외 (글번호가 숫자인 일반 게시글만 수집)
+            const numText = $(el).find('.gall_num').text().trim();
+            if (!/^\d+$/.test(numText)) continue;
 
-                // MySQL raw_feeds 테이블에 수집 데이터 저장 (category_id = 1: 종합/대중)
-                const sql = `
-                    INSERT INTO raw_feeds (category_id, site_name, title, origin_url)
-                    VALUES (1, 'Dcinside', ?, ?)
-                `;
+            const titleEl = $(el).find('.gall_tit a').first();
+            const title = titleEl.text().trim();
+            const href = titleEl.attr('href');
 
-                await pool.query(sql, [title, fullUrl]);
-                insertedCount++;
-            }
+            if (!title || !href || href.includes('javascript:')) continue;
+
+            const viewsText = $(el).find('.gall_count').text().replace(/[^0-9]/g, '');
+            const likesText = $(el).find('.gall_recommend').text().replace(/[^0-9]/g, '');
+            const views = parseInt(viewsText, 10) || 0;
+            const likes = parseInt(likesText, 10) || 0;
+
+            const fullUrl = href.startsWith('http') ? href : `https://gall.dcinside.com${href}`;
+            const sql = `
+                INSERT INTO raw_feeds (category_id, site_name, title, origin_url, views, likes)
+                VALUES (?, 'DCINSIDE', ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE views = VALUES(views), likes = VALUES(likes)
+            `;
+            const [result] = await pool.query(sql, [categoryId, title, fullUrl, views, likes]);
+            if (result.affectedRows === 1) insertedCount++;
         }
 
-        console.log(`[Collector] 디시인사이드 인기글 ${insertedCount}건 raw_feeds 저장 완료!`);
+        console.log(`[Community - Cat ${categoryId}] ${name} 수집 완료: 신규 ${insertedCount}건`);
     } catch (error) {
-        console.error("[Collector Error] 커뮤니티 수집 중 오류 발생:", error.message);
+        console.error(`[Community Error] ${name}:`, error.message);
     }
 }
 
-// 수집 테스트 실행
-async function runCommunityCollection() {
-    await fetchDcinsideRealtimeBest();
-    process.exit(0);
+async function runCommunityCollector() {
+    console.log('=== 커뮤니티 다중 카테고리 인기도 기반 수집 시작 ===');
+    for (const target of TARGET_GALLERIES) {
+        await scrapeGallery(target.categoryId, target.name, target.url);
+        // 기존: await delay(1500 + Math.random() * 1500);
+        await delay(500);
+    }
+    console.log('=== 커뮤니티 수집 완료 ===');
 }
 
-runCommunityCollection();
+if (require.main === module) {
+    runCommunityCollector().then(() => process.exit(0));
+}
+
+module.exports = { runCommunityCollector };
